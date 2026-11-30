@@ -1,0 +1,31 @@
+Teste de carga do POST /predict/batch (30/11/2026, ~20h20 BRT)
+URL: https://api-prisao-fhp6gfszha-uc.a.run.app   modelo v1 (HistGradientBoosting)
+Configuração do serviço segundo o deploy.sh: 1 CPU, 1 GiB, concurrency 20, max-instances 3,
+min-instances 0 (a configuração publicada não foi conferida no console).
+
+Como foi medido
+- Lotes de 100 ocorrências (o tamanho combinado com o Dataflow), 30 lotes por nível de
+  paralelismo, com tipo, local, distrito e domesticidade sorteados e o horário atual de Chicago.
+- Rodado no navegador embutido do Claude Desktop, no Mac de um integrante (rede doméstica até
+  us-central1), por um script JavaScript na própria origem da API, com a mesma lógica de
+  api/scripts/teste_carga_batch.py. O painel do navegador estava oculto durante a medição.
+- Cada resposta foi conferida: 100 predições, na mesma ordem dos unique_key enviados.
+
+Aquecimento (cold start, fora da tabela): 712 ms no cliente, 365 ms de inferência.
+
+paralelo   ok     cliente: mediana   p95    máx   inferência: mediana   máx   lotes/s   itens/s
+       1  30/30            210 ms   331 ms 482 ms             17,2 ms  22,8 ms     4,1       411
+       4  30/30            302 ms   426 ms 427 ms             81,0 ms 135,3 ms    11,7     1.173
+      16  30/30            747 ms   871 ms 872 ms            392,8 ms 604,9 ms    19,7     1.971
+
+cliente: tempo do lote visto do Mac (rede + fila + inferência)
+inferência: latencia_ms devolvida pela API (tempo dentro do handler)
+
+Leitura
+- 90 de 90 lotes sem erro em todos os níveis.
+- Sem concorrência, a API processa 100 itens em ~17 ms; o resto dos ~210 ms é a rede até
+  us-central1. O Dataflow roda na mesma região, então vê só a parte da inferência.
+- A inferência por lote sobe com o paralelismo (17 → 81 → 393 ms). A leitura mais provável é
+  disputa de CPU numa mesma instância de 1 CPU, já que concurrency=20 cabe os 16 pedidos
+  simultâneos num só container antes de o Cloud Run escalar — NÃO VERIFICADO (não conferimos
+  quantas instâncias subiram).

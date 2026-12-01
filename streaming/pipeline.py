@@ -1,9 +1,12 @@
-"""Pipeline de streaming: Pub/Sub -> limpeza -> BigQuery (Apache Beam / Dataflow).
+"""Pipeline de streaming: Pub/Sub -> limpeza -> inferencia na API -> BigQuery (Beam / Dataflow).
 
     ReadFromPubSub (assinatura crimes-eventos-dataflow)
       -> LimparEvento (DoFn com duas saidas: ok / erro)
-          ok   -> tb_crimes_stream
-               -> janela fixa de 60 s -> contagem por (distrito, tipo) -> tb_crimes_stream_agg_1min
+          ok   -> BatchElements (lotes de ate 100)
+               -> ChamarAPI: POST /predict/batch no Cloud Run, anexa prob_prisao ao evento
+               -> tb_crimes_stream   (evento + predicao; se a API falhar, grava com
+                                      _status_inferencia='falha_api' e nada se perde)
+          ok   -> janela fixa de 60 s -> contagem por (distrito, tipo) -> tb_crimes_stream_agg_1min
           erro -> tb_crimes_stream_erros   (dead-letter: nenhum evento some)
 
 Execucao local:  python pipeline.py --runner DirectRunner  ...
@@ -14,12 +17,15 @@ import logging
 
 import apache_beam as beam
 from apache_beam import window
+from apache_beam.metrics import Metrics
 from apache_beam.options.pipeline_options import PipelineOptions, StandardOptions
 
+from inferencia import STATUS_OK, ClienteAPI, inferir_lote
 from transforms import EventoInvalido, limpar_evento, linha_de_erro
 
 PROJETO = "pdm-crimes-chicago"
 DATASET = "crimes_chicago"
+API_URL = "https://api-prisao-fhp6gfszha-uc.a.run.app"
 
 
 class LimparEvento(beam.DoFn):
@@ -45,6 +51,42 @@ class LimparEvento(beam.DoFn):
             yield limpar_evento(mensagem, self.beat_para_distrito)
         except EventoInvalido as exc:
             yield beam.pvalue.TaggedOutput(self.ERRO, linha_de_erro(mensagem, str(exc)))
+
+
+class ChamarAPI(beam.DoFn):
+    """Recebe um lote de eventos limpos, classifica na API do Cloud Run e devolve cada
+    evento com a predicao anexada. O cliente HTTP (e sua conexao) e criado uma vez por
+    worker, no setup, e reaproveitado entre lotes."""
+
+    def __init__(self, api_url, timeout, tentativas):
+        self.api_url = api_url
+        self.timeout = timeout
+        self.tentativas = tentativas
+        self.cliente = None
+        self.lotes = Metrics.counter("inferencia", "lotes_enviados")
+        self.inferidos = Metrics.counter("inferencia", "eventos_inferidos")
+        self.falhas = Metrics.counter("inferencia", "eventos_falha_api")
+        self.tamanho = Metrics.distribution("inferencia", "tamanho_lote")
+        self.latencia = Metrics.distribution("inferencia", "latencia_lote_ms")
+
+    def setup(self):
+        self.cliente = ClienteAPI(self.api_url, timeout=self.timeout, tentativas=self.tentativas)
+
+    def teardown(self):
+        if self.cliente is not None:
+            self.cliente.sessao.close()
+
+    def process(self, lote):
+        linhas = inferir_lote(self.cliente, list(lote))
+        self.lotes.inc()
+        self.tamanho.update(len(linhas))
+        for linha in linhas:
+            if linha["_status_inferencia"] == STATUS_OK:
+                self.inferidos.inc()
+                self.latencia.update(int(linha["latencia_api_ms"]))
+            else:
+                self.falhas.inc()
+            yield linha
 
 
 class FormatarAgregado(beam.DoFn):
@@ -75,7 +117,12 @@ def montar(p, args):
             LimparEvento.ERRO, main="ok")
     )
 
-    resultado.ok | "GravarStream" >> gravar(args.tabela_stream)
+    (
+        resultado.ok
+        | "Lotes" >> beam.BatchElements(min_batch_size=1, max_batch_size=args.tamanho_lote)
+        | "ChamarAPI" >> beam.ParDo(ChamarAPI(args.api_url, args.timeout_api, args.tentativas_api))
+        | "GravarStream" >> gravar(args.tabela_stream)
+    )
     resultado[LimparEvento.ERRO] | "GravarErros" >> gravar(args.tabela_erros)
 
     (
@@ -96,6 +143,10 @@ def main(argv=None):
     parser.add_argument("--tabela_erros", default=f"{PROJETO}:{DATASET}.tb_crimes_stream_erros")
     parser.add_argument("--tabela_agg", default=f"{PROJETO}:{DATASET}.tb_crimes_stream_agg_1min")
     parser.add_argument("--tabela_dim", default=f"{PROJETO}.{DATASET}.dim_beat_distrito")
+    parser.add_argument("--api_url", default=API_URL, help="URL base da API de predicao")
+    parser.add_argument("--tamanho_lote", type=int, default=100, help="eventos por chamada")
+    parser.add_argument("--timeout_api", type=float, default=10.0, help="segundos por chamada")
+    parser.add_argument("--tentativas_api", type=int, default=3)
     args, beam_args = parser.parse_known_args(argv)
 
     opcoes = PipelineOptions(beam_args, save_main_session=True)

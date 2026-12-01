@@ -1,2 +1,3 @@
 apache-beam[gcp]==2.*
-setuptools  # empacotar transforms.py para os workers (--setup_file)
+requests>=2.31
+setuptools  # empacotar transforms.py e inferencia.py para os workers (--setup_file)

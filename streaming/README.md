@@ -53,5 +53,36 @@ gcloud dataflow jobs list --region us-central1 --status=active
 gcloud dataflow jobs drain <JOB_ID> --region us-central1
 ```
 
+## Trabalho Final: inferência no Dataflow
+
+O pipeline não só repassa dados: cada evento limpo é classificado pela API do Cloud Run antes de ser gravado.
+
+```
+Limpar ─► Lotes (BatchElements, até 100) ─► ChamarAPI ─► tb_crimes_stream (evento + prob_prisao)
+```
+
+- **Em lote:** uma chamada a `POST /predict/batch` para até 100 eventos, em vez de uma por evento. Rede e TLS são pagos uma vez por lote.
+- **Uma conexão por worker:** a `requests.Session` é criada no `setup()` do DoFn e reaproveitada.
+- **Retry com backoff exponencial** (3 tentativas) só para o que pode passar sozinho: rede, timeout, 429 e 5xx. Um 4xx não é repetido.
+- **422 no lote:** um item inválido derruba o lote inteiro na validação da API. Nesse caso o passo cai para chamadas individuais, e só o item ruim fica sem predição.
+- **Nada se perde:** se a API não responder, o evento é gravado mesmo assim, com `prob_prisao` nulo, `_status_inferencia = 'falha_api'` e o motivo em `_motivo_inferencia`. O `sql/14_inferencia_monitoramento.sql` lista essas falhas, e o W3 do n8n alerta.
+- **Sem training-serving skew:** o payload trata local vazio e "doméstico" nulo do mesmo jeito que a `gold_treino_prisao` (`NAO_INFORMADO` e `false`).
+- **Métricas do Beam** no painel do Dataflow: `lotes_enviados`, `eventos_inferidos`, `eventos_falha_api`, `tamanho_lote` e `latencia_lote_ms`.
+
+Colunas novas na `tb_crimes_stream` (`sql/13_stream_inferencia.sql`): `predicao`, `versao_modelo`, `latencia_api_ms`, `_inferido_em`, `_status_inferencia` e `_motivo_inferencia`.
+
+A lógica fica em `inferencia.py` (sem Beam), com 7 testes em `tests/test_inferencia.py`: lote na ordem, retry, API fora, 4xx sem retry, isolamento do 422 e resposta inconsistente.
+
+### Gerador como Cloud Run Job
+
+`producer/` virou o Cloud Run Job `gerador-replay`, que o n8n dispara pela API do Cloud Run:
+
+```bash
+cd producer && bash deploy_job.sh                                  # cria/atualiza o job
+gcloud run jobs execute gerador-replay --region us-central1 --wait  # padrão: corte 13/10, 3 dias/min, 3 min
+gcloud run jobs execute gerador-replay --region us-central1 \
+  --update-env-vars CORTE=2026-11-01,DURACAO=120                    # parâmetros só desta execução
+```
+
 ## Resultado do teste (21/10)
 7.603 eventos reais em ~12 min. Batch e stream tiveram data/hora idêntica em 100% das ocorrências em comum, e a latência mediana foi de 158 ms. Detalhes em `docs/evidencias/conferencia_streaming.txt` e no grafo do job em `docs/evidencias/dataflow_grafo_job.jpg`.

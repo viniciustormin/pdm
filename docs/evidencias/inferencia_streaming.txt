@@ -1,0 +1,26 @@
+Teste fim a fim do streaming com inferencia (Trabalho Final) - 2026-12-01 ~01:55 UTC
+Job Dataflow: crimes-streaming-20261201-0144 (1 worker n1-standard-1, Streaming Engine, Beam 2.77)
+Gerador: Cloud Run Job gerador-replay (CORTE=2026-10-13, VELOCIDADE=4320, SUJO=0.05, DURACAO=180)
+API: api-prisao (Cloud Run), modelo v1
+
+1) Teste direto do cliente (streaming/inferencia.py) contra a API real
+   NARCOTICS / local nulo / distrito 11 -> ok  prob=0.896
+   THEFT / STREET / distrito 1          -> ok  prob=0.008
+   BATTERY / APARTMENT / distrito 19    -> ok  prob=0.134
+   1a chamada (cold start do Cloud Run): 22404 ms | chamadas seguintes: 111-126 ms
+
+2) tb_crimes_stream, eventos processados nos ultimos 15 min (sql 14.1 / tf.sh conferir)
+   eventos=5503  com_predicao=5503  falha_api=0  alto_risco(predicao=true)=380
+   prob_media=0.133  p50 latencia API (por lote)=110.7 ms  p50 publicacao->predicao=763 ms
+   periodo simulado: 2026-10-13 00:00 ate 2026-10-21 23:59
+
+3) Amostra
+   14366111 BATTERY           distrito 12 prob 0.205 predicao false versao v1 api 72 ms
+   14366195 WEAPONS VIOLATION distrito 4  prob 0.485 predicao false versao v1 api 79 ms
+   14366174 ROBBERY           distrito 9  prob 0.041 predicao false versao v1 api 56 ms
+
+Grafo: dataflow_grafo_inferencia.jpg (LerPubSub -> Limpar -> Lotes -> ChamarAPI -> GravarStream;
+ramo Janela1min -> Contar -> agregado; GravarErros = dead-letter).
+
+Observacao: 1a execucao do Job falhou (entrypoint.sh com modo 600 no build, usuario nao-root sem
+leitura). Corrigido no Dockerfile com chmod explicito; 2a execucao OK.

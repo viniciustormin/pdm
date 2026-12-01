@@ -1,0 +1,442 @@
+{
+  "name": "W4 — Bot do Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "60150c0a-49c4-4a8c-a661-d9ef6848d6bf",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ],
+      "webhookId": "3d09aac7-da72-4eea-a6f6-88ab6a36dcc1"
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": true,
+        "options": {},
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f2c855bc-1b39-4e11-8faf-93583def2654",
+              "name": "api_url",
+              "value": "https://api-prisao-fhp6gfszha-uc.a.run.app",
+              "type": "string"
+            },
+            {
+              "id": "0c7fd478-85f3-46d8-a569-b0f5a897ba8d",
+              "name": "projeto",
+              "value": "pdm-crimes-chicago",
+              "type": "string"
+            },
+            {
+              "id": "72035dfa-0c70-48e1-907f-ab3254f568c3",
+              "name": "dataset",
+              "value": "crimes_chicago",
+              "type": "string"
+            },
+            {
+              "id": "ddb70a35-a7fc-451e-a530-89a1b8d3dc4d",
+              "name": "regiao",
+              "value": "us-central1",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "ec78eef3-ff65-488c-8d9d-c1dcd5cccee8",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const DISTRITO_MIN = 1, DISTRITO_MAX = 31;\n\nconst AJUDA = [\n  'Comandos:',\n  '/prever TIPO LOCAL DISTRITO — ex.: /prever THEFT STREET 19',\n  '   use _ no lugar de espaço: /prever MOTOR_VEHICLE_THEFT PARKING_LOT 12',\n  '/risco DISTRITO — ex.: /risco 19',\n  '/status — saúde dos serviços',\n].join('\\n');\n\nfunction agoraChicago() {\n  return new Date().toLocaleString('sv-SE', { timeZone: 'America/Chicago' }).replace(' ', 'T');\n}\n\nfunction lerDistrito(s) {\n  if (!/^\\d+$/.test(s || '')) return null;\n  const n = Number(s);\n  return n >= DISTRITO_MIN && n <= DISTRITO_MAX ? n : null;\n}\n\nfunction lerComando(texto, agora = agoraChicago()) {\n  const limpo = (texto || '').trim();\n  if (!limpo.startsWith('/')) return { comando: 'ignorar' };   // não responde conversa comum\n  const partes = limpo.split(/\\s+/);\n  const cmd = partes[0].toLowerCase().replace(/@.*$/, '');      // em grupo: /prever@NomeDoBot\n  const args = partes.slice(1);\n  const paraTexto = s => s.replace(/_/g, ' ').toUpperCase();\n\n  if (cmd === '/prever') {\n    if (args.length !== 3) {\n      return { comando: 'erro', resposta: 'Uso: /prever TIPO LOCAL DISTRITO\\nex.: /prever THEFT STREET 19\\nUse _ no lugar de espaço.' };\n    }\n    const d = lerDistrito(args[2]);\n    if (d === null) return { comando: 'erro', resposta: `Distrito inválido: \"${args[2]}\". Use um número de ${DISTRITO_MIN} a ${DISTRITO_MAX}.` };\n    return {\n      comando: 'prever',\n      corpo: {\n        tipo_crime: paraTexto(args[0]),\n        local_ocorrencia: paraTexto(args[1]),\n        distrito_policial: d,\n        data_hora_local_chicago: agora,\n        eh_domestico: false,\n      },\n    };\n  }\n  if (cmd === '/risco') {\n    const d = lerDistrito(args[0]);\n    if (args.length !== 1 || d === null) {\n      return { comando: 'erro', resposta: `Uso: /risco DISTRITO (número de ${DISTRITO_MIN} a ${DISTRITO_MAX})\\nex.: /risco 19` };\n    }\n    return { comando: 'risco', distrito: d };\n  }\n  if (cmd === '/status') return { comando: 'status' };\n  if (['/start', '/ajuda', '/help'].includes(cmd)) return { comando: 'ajuda', resposta: AJUDA };\n  return { comando: 'ajuda', resposta: `Comando não reconhecido: ${cmd}\\n\\n${AJUDA}` };\n}\n\n// --- n8n: uma saída por mensagem recebida; conversa comum (sem \"/\") é descartada.\nconst saida = [];\n$input.all().forEach((item, i) => {\n  const msg = item.json.message || {};\n  const r = lerComando(msg.text);\n  if (r.comando === 'ignorar') return;\n  const base = { chat_id: msg.chat && msg.chat.id, comando: r.comando };\n  let json;\n  if (r.comando === 'prever') json = { ...base, rota: 'prever', corpo: r.corpo };\n  else if (r.comando === 'risco') json = { ...base, rota: 'risco', distrito: r.distrito };\n  else if (r.comando === 'status') json = { ...base, rota: 'status' };\n  else json = { ...base, rota: 'responder', texto: r.resposta };\n  saida.push({ json, pairedItem: i });\n});\nreturn saida;"
+      },
+      "id": "4fad8486-96c2-46d1-abec-41210fa0bd2c",
+      "name": "Ler comando",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 4,
+        "output": "={{ ({ prever: 0, risco: 1, status: 2 })[$json.rota] ?? 3 }}"
+      },
+      "id": "ce990f92-5ab2-416e-8298-7a8ceba341c0",
+      "name": "Rota",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        660,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Config').first().json.api_url }}/predict",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.corpo) }}",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "08a45c33-39c0-426a-8242-e3ef0580c069",
+      "name": "Chamar API /predict",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        100
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const pct = p => `${(p * 100).toFixed(1).replace('.', ',')}%`;\n\nfunction formatarPrever(resposta, pedido) {\n  const st = resposta.statusCode;\n  const b = resposta.body || {};\n  const eco = `${pedido.tipo_crime} · ${pedido.local_ocorrencia} · distrito ${pedido.distrito_policial}`;\n  if (st !== 200) {\n    const det = typeof b.detail === 'string' ? b.detail\n      : Array.isArray(b.detail) ? b.detail.map(e => `${(e.loc || []).slice(-1)[0]}: ${e.msg}`).join('; ')\n      : JSON.stringify(b).slice(0, 200);\n    return st ? `Pedido: ${eco}\\nA API respondeu com erro ${st}: ${det}` : `Pedido: ${eco}\\nA API não respondeu: ${det}`;\n  }\n  return [\n    `Pedido: ${eco}`,\n    `Probabilidade de prisão: ${pct(b.prob_prisao)}`,\n    `Previsão: ${b.predicao ? 'prisão' : 'sem prisão'} (limiar ${pct(b.limiar)})`,\n    `Janela pós-jogo: ${b.teve_jogo ? 'sim' : 'não'}`,\n    `Modelo ${b.versao_modelo} · inferência ${Math.round(Number(b.latencia_ms))} ms`,\n  ].join('\\n');\n}\n\n// --- n8n: resposta completa do nó HTTP -> texto do Telegram.\nconst pedido = $('Ler comando').item.json;\nconst body = $json.body !== undefined ? $json.body\n  : { detail: $json.error ? ($json.error.message || String($json.error)) : 'sem resposta' };\nreturn { json: { chat_id: pedido.chat_id, texto: formatarPrever({ statusCode: $json.statusCode, body }, pedido.corpo) } };"
+      },
+      "id": "04ccf78c-dcef-434e-8d28-2e0a37addd8a",
+      "name": "Formatar previsão",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "database",
+        "operation": "executeQuery",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.projeto }}"
+        },
+        "sqlQuery": "=-- /risco DISTRITO: resumo do distrito nas últimas 24 h do streaming.\n-- \"Últimas 24 h\" por _processado_em, não pela data do evento: o stream é replay de outubro.\n-- Alto risco = prob_prisao >= 0,5 (contrato do plano). O distrito vem do nó \"Ler comando\", já\n-- validado como inteiro de 1 a 31 (no arquivo .sql de teste ele aparece como __DISTRITO__).\nWITH base AS (\n  SELECT tipo_crime, prob_prisao, _processado_em\n  FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`\n  WHERE distrito_policial = {{ $json.distrito }}\n    AND _processado_em >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR)\n),\ntipos AS (\n  SELECT tipo_crime, COUNT(*) AS n, AVG(prob_prisao) AS p\n  FROM base WHERE prob_prisao IS NOT NULL GROUP BY 1\n)\nSELECT\n  (SELECT COUNT(*) FROM base)                                   AS n_ocorrencias,\n  (SELECT COUNTIF(prob_prisao IS NOT NULL) FROM base)           AS n_com_predicao,\n  (SELECT ROUND(AVG(prob_prisao), 4) FROM base)                 AS prob_media,\n  (SELECT COUNTIF(prob_prisao >= 0.5) FROM base)                AS n_alto_risco,\n  (SELECT FORMAT_TIMESTAMP('%d/%m %H:%M', MAX(_processado_em), 'America/Sao_Paulo') FROM base) AS ultimo_evento_brt,\n  (SELECT STRING_AGG(FORMAT('%s: %d, %.0f%%', tipo_crime, n, 100 * p), ' | ' ORDER BY n DESC LIMIT 3) FROM tipos) AS top_tipos\n",
+        "options": {}
+      },
+      "id": "68aaff64-4491-4ab9-bd0e-d1a252e2a668",
+      "name": "Consultar risco",
+      "type": "n8n-nodes-base.googleBigQuery",
+      "typeVersion": 2.1,
+      "position": [
+        900,
+        300
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const pct = p => `${(p * 100).toFixed(1).replace('.', ',')}%`;\n\nconst num = v => (v === null || v === undefined || v === '' ? null : Number(v));   // BigQuery devolve texto\n\nfunction formatarRisco(linha, distrito) {\n  if (!linha || linha.error) {\n    const msg = linha && linha.error ? (linha.error.message || String(linha.error)) : 'sem resposta';\n    return `Distrito ${distrito}: não consegui consultar o BigQuery (${msg}).`;\n  }\n  const n = num(linha.n_ocorrencias) || 0;\n  if (n === 0) return `Distrito ${distrito}: nenhuma ocorrência no streaming nas últimas 24 h.\\nO streaming está ligado? Veja em /status.`;\n  return [\n    `Risco — distrito ${distrito}, últimas 24 h do streaming`,\n    `Ocorrências: ${n} (${num(linha.n_com_predicao)} com predição)`,\n    `Probabilidade média de prisão: ${pct(num(linha.prob_media))}`,\n    `Alto risco (prob. ≥ 50%): ${num(linha.n_alto_risco)}`,\n    `Mais frequentes: ${linha.top_tipos || '—'}`,\n    `Último evento: ${linha.ultimo_evento_brt} (Brasília)`,\n  ].join('\\n');\n}\n\n// --- n8n: linha do BigQuery (ou { error }) -> texto do Telegram.\nconst pedido = $('Ler comando').item.json;\nreturn { json: { chat_id: pedido.chat_id, texto: formatarRisco($json, pedido.distrito) } };"
+      },
+      "id": "63c9d4bf-245d-4559-aa01-325474a02b86",
+      "name": "Formatar risco",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Config').first().json.api_url }}/health",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "dc5597fe-24dc-4c41-995f-1d5d4a584a04",
+      "name": "API /health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        500
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://dataflow.googleapis.com/v1b3/projects/{{ $('Config').first().json.projeto }}/locations/{{ $('Config').first().json.regiao }}/jobs?filter=ACTIVE",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "5aa3e27b-fcc9-477a-81ff-5436a631a0f1",
+      "name": "Dataflow ativo?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        500
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "authentication": "serviceAccount",
+        "resource": "database",
+        "operation": "executeQuery",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Config').first().json.projeto }}"
+        },
+        "sqlQuery": "-- /status: frescor e falhas dos dados. Mesma régua do sql/14.1 (usado pelo W3).\nSELECT\n  (SELECT FORMAT_TIMESTAMP('%d/%m %H:%M', MAX(_processado_em), 'America/Sao_Paulo')\n     FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`)                       AS stream_ultimo_brt,\n  (SELECT TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), MAX(_processado_em), MINUTE)\n     FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`)                       AS stream_min_atras,\n  (SELECT COUNT(*) FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`\n     WHERE _processado_em >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 15 MINUTE))  AS stream_eventos_15min,\n  (SELECT COUNTIF(_status_inferencia = 'falha_api') FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`\n     WHERE _processado_em >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 HOUR))     AS falhas_api_1h,\n  (SELECT FORMAT_TIMESTAMP('%d/%m %H:%M', MAX(_ingested_at), 'America/Sao_Paulo')\n     FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_bronze_api`\n     WHERE DATE(_ingested_at) >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY))            AS bronze_ultima_carga_brt,\n  (SELECT CAST(MAX(data_ocorrencia) AS STRING)\n     FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_silver`)                        AS silver_ate\n",
+        "options": {}
+      },
+      "id": "46bc2d53-2f8b-4f54-89ed-9452c849bbe3",
+      "name": "Frescor dos dados",
+      "type": "n8n-nodes-base.googleBigQuery",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        500
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const num = v => (v === null || v === undefined || v === '' ? null : Number(v));   // BigQuery devolve texto\n\nfunction haQuanto(min) {\n  if (min === null) return 'sem dados';\n  if (min < 60) return `há ${min} min`;\n  if (min < 48 * 60) return `há ${Math.round(min / 60)} h`;\n  return `há ${Math.round(min / 1440)} dias`;\n}\n\nfunction formatarStatus(health, dataflow, dados, agora = new Date()) {\n  const quando = agora.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });\n  const erroDe = r => (r && r.error ? (r.error.message || String(r.error)) : `HTTP ${r && r.statusCode}`);\n  const linhas = [`Status dos serviços — ${quando} (Brasília)`];\n\n  const hb = (health && health.body) || {};\n  if (health && health.statusCode === 200 && hb.modelo_carregado) linhas.push(`✅ API: no ar, modelo carregado, ${hb.janelas_carregadas} janelas de jogo`);\n  else if (health && health.statusCode) linhas.push(`❌ API: respondeu ${health.statusCode}${hb.detalhe ? ' — ' + hb.detalhe : ''}`);\n  else linhas.push(`❌ API: não respondeu (${erroDe(health)})`);\n\n  if (dataflow && dataflow.statusCode === 200) {\n    const jobs = (dataflow.body && dataflow.body.jobs) || [];\n    linhas.push(jobs.length ? `✅ Dataflow: ${jobs.length} job ativo (${jobs.map(j => j.name).join(', ')})` : '⚠️ Dataflow: nenhum job ativo');\n  } else linhas.push(`❌ Dataflow: não consegui consultar (${erroDe(dataflow)})`);\n\n  if (!dados || dados.error) linhas.push(`❌ Dados: não consegui consultar o BigQuery (${dados && dados.error ? (dados.error.message || String(dados.error)) : 'sem resposta'})`);\n  else {\n    const falhas = num(dados.falhas_api_1h) || 0;\n    const parado = !num(dados.stream_eventos_15min);\n    linhas.push(`${falhas || parado ? '⚠️' : '✅'} Streaming${parado ? ' parado' : ''}: último evento ${dados.stream_ultimo_brt || '—'} (${haQuanto(num(dados.stream_min_atras))}), ` +\n      `${num(dados.stream_eventos_15min)} nos últimos 15 min, ${falhas} falhas da API na última hora`);\n    linhas.push(`ℹ️ Batch: última carga na bronze ${dados.bronze_ultima_carga_brt || '—'}, silver com dados até ${dados.silver_ate || '—'}`);\n  }\n  return linhas.join('\\n');\n}\n\n// --- n8n: junta as três verificações (cada uma pode ter falhado sem parar o fluxo).\nconst pedido = $('Ler comando').item.json;\nconst texto = formatarStatus($('API /health').item.json, $('Dataflow ativo?').item.json, $json);\nreturn { json: { chat_id: pedido.chat_id, texto } };"
+      },
+      "id": "4384fc84-b125-4dc4-85c3-fcef79cb1096",
+      "name": "Formatar status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ String($json.texto).replace(/&/g, \"&amp;\").replace(/</g, \"&lt;\").replace(/>/g, \"&gt;\") }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "705679f9-b700-48ee-8f14-98c1917d0d8e",
+      "name": "Responder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1780,
+        400
+      ]
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Ler comando",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ler comando": {
+      "main": [
+        [
+          {
+            "node": "Rota",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rota": {
+      "main": [
+        [
+          {
+            "node": "Chamar API /predict",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Consultar risco",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "API /health",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chamar API /predict": {
+      "main": [
+        [
+          {
+            "node": "Formatar previsão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar previsão": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar risco": {
+      "main": [
+        [
+          {
+            "node": "Formatar risco",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar risco": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "API /health": {
+      "main": [
+        [
+          {
+            "node": "Dataflow ativo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dataflow ativo?": {
+      "main": [
+        [
+          {
+            "node": "Frescor dos dados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Frescor dos dados": {
+      "main": [
+        [
+          {
+            "node": "Formatar status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar status": {
+      "main": [
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

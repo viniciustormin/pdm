@@ -1,0 +1,4 @@
+# Para o nome N8N_HOST: obtém o certificado HTTPS sozinho e repassa ao n8n (porta interna 5678).
+{$N8N_HOST} {
+    reverse_proxy n8n:5678
+}

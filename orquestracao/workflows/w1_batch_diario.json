@@ -1,0 +1,621 @@
+{
+  "name": "W1 — Batch diário (ingestão → MERGE → monitoramento)",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Executar agora",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "name": "Todo dia 08:00 Chicago",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7890582f-67d3-483a-8de5-d9f5fe68dd6e",
+              "name": "inicio",
+              "value": "={{ $now.toUTC().toFormat('yyyy-MM-dd HH:mm:ss') }}",
+              "type": "string"
+            },
+            {
+              "id": "032698f0-72ca-4cd7-a9d9-eb61f63ed9a5",
+              "name": "janela_merge_dias",
+              "value": 2,
+              "type": "number"
+            },
+            {
+              "id": "fbcd3a7c-2e21-4ee0-940b-ebc125c2b766",
+              "name": "espera_max_min",
+              "value": 25,
+              "type": "number"
+            },
+            {
+              "id": "d55d4fd8-51bd-4f54-ab00-9f3562f42b7d",
+              "name": "chat_id",
+              "value": "6448798256",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://cloudscheduler.googleapis.com/v1/projects/pdm-crimes-chicago/locations/us-central1/jobs/ingest-chicago-diario:run",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 180000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}"
+      },
+      "name": "Dispara ingestão",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        100
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "name": "Aguarda 1 min",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        100
+      ],
+      "webhookId": "5459f21e-cc9a-4c04-a829-17526b9428fa"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 180000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: \"SELECT COUNT(*) AS linhas, COUNT(DISTINCT _run_id) AS execucoes, FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S', MAX(_ingested_at)) AS ingerido_em FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_bronze_api` WHERE DATE(_ingested_at) >= DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY) AND _ingested_at >= TIMESTAMP('__INICIO__')\".replaceAll('__INICIO__', $('Config').item.json.inicio), useLegacySql: false, location: 'US', timeoutMs: 60000 }) }}"
+      },
+      "name": "Carga na bronze?",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        100
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Decide se a carga do dia chegou na bronze, se espera mais 1 min ou se desiste.\nconst r = $json.rows?.[0]?.f ?? [];\nconst linhas = Number(r[0]?.v ?? 0);\nconst tentativa = $runIndex + 1;                 // quantas vezes este no ja rodou nesta execucao\nconst limite = $('Config').first().json.espera_max_min;\nlet decisao = 'esperar';\nif (linhas > 0) decisao = 'pronto';\nelse if (tentativa >= limite) decisao = 'sem_carga';\nreturn [{ json: {\n  decisao, tentativa, linhas_bronze: linhas,\n  execucoes: Number(r[1]?.v ?? 0), ingerido_em: r[2]?.v ?? null,\n  etapa_falha: decisao === 'sem_carga' ? 'espera da carga' : undefined,\n  erro: decisao === 'sem_carga' ? `nenhuma linha nova na bronze em ${tentativa} min` : undefined,\n} }];"
+      },
+      "name": "Avalia carga",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "78321af2-ee2d-4587-936e-c352ed5f00c0",
+                    "leftValue": "={{ $json.decisao }}",
+                    "rightValue": "pronto",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pronto"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "bfb872e0-c269-492e-874a-b7d07c2a21d8",
+                    "leftValue": "={{ $json.decisao }}",
+                    "rightValue": "esperar",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "esperar"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ef49b19a-6afe-4e79-9db0-23d2130b5098",
+                    "leftValue": "={{ $json.decisao }}",
+                    "rightValue": "sem_carga",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "sem_carga"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Rota",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1320,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 180000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: \"-- Trabalho Final: MERGE bronze_api -> silver executado pelo W1 (n8n), que substitui a consulta\\n-- programada merge_silver_crimes_diario (desativada: falhava por permissao do DTS e por\\n-- faturamento desativado entre 27/11 e 30/11; a silver ficou parada em 19/10).\\n-- Mesma instrucao de sql/04_merge_silver.sql; so a janela vira parametro do n8n:\\n--   __DIAS__ = Config.janela_merge_dias (2 no dia a dia). A recuperacao de 02/12/2026 rodou\\n--   a mesma instrucao com fn_crimes_silver(TIMESTAMP '2026-10-19'): 28.321 linhas afetadas.\\n-- Idempotente: so atualiza quando o updated_on que chega e mais novo.\\nMERGE `pdm-crimes-chicago.crimes_chicago.tb_crimes_silver` T\\nUSING (\\n  SELECT * FROM `pdm-crimes-chicago.crimes_chicago.fn_crimes_silver`(\\n    TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL __DIAS__ DAY))\\n) S\\nON T.unique_key = S.unique_key\\nWHEN MATCHED AND (T.updated_on IS NULL OR S.updated_on > T.updated_on) THEN UPDATE SET\\n  data_hora_local_chicago = S.data_hora_local_chicago,\\n  data_ocorrencia   = S.data_ocorrencia,\\n  hora_ocorrencia   = S.hora_ocorrencia,\\n  distrito_policial = S.distrito_policial,\\n  beat              = S.beat,\\n  tipo_crime        = S.tipo_crime,\\n  descricao_crime   = S.descricao_crime,\\n  local_ocorrencia  = S.local_ocorrencia,\\n  houve_prisao      = S.houve_prisao,\\n  eh_domestico      = S.eh_domestico,\\n  latitude          = S.latitude,\\n  longitude         = S.longitude,\\n  ano               = S.ano,\\n  updated_on        = S.updated_on\\nWHEN NOT MATCHED THEN INSERT ROW\".replaceAll('__DIAS__', $('Config').item.json.janela_merge_dias), useLegacySql: false, location: 'US', timeoutMs: 120000 }) }}"
+      },
+      "name": "MERGE bronze → silver",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        0
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 180000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: \"-- Trabalho Final: monitoramento do modelo em producao (previsao x realidade).\\n--\\n-- O Dataflow grava em tb_crimes_stream a previsao da API no momento do evento. O desfecho\\n-- real (houve_prisao) chega depois pelo batch: a ingestao diaria traz o registro da\\n-- prefeitura e o MERGE do W1 atualiza a tb_crimes_silver. Esta tabela junta as duas pontas.\\n-- Recalculada pelo W1 depois de cada MERGE (CREATE OR REPLACE: idempotente).\\n--\\n-- Regras:\\n--   * so previsoes com _status_inferencia = 'ok' (falha_api nao tem probabilidade)\\n--   * uma previsao por ocorrencia e versao do modelo: a primeira (o que o modelo disse\\n--     quando o evento chegou); replays repetidos do mesmo crime nao contam duas vezes\\n--   * dia = data_ocorrencia (dia simulado do crime). O replay comprime varios dias em\\n--     minutos, entao o dia da inferencia nao separa nada\\n--   * predicao = prob_prisao >= limiar da API (0,5), exatamente como a API devolveu\\n--   * nivel 'dia' (por dia e versao) e nivel 'total' (por versao, data_ocorrencia nula)\\nCREATE OR REPLACE TABLE `pdm-crimes-chicago.crimes_chicago.gold_monitoramento_modelo`\\nOPTIONS(description = 'Previsao do streaming x prisao real trazida pelo batch, por dia e versao do modelo')\\nAS\\nWITH previsoes AS (\\n  SELECT\\n    unique_key,\\n    SAFE_CAST(unique_key AS INT64) AS id,\\n    data_ocorrencia,\\n    versao_modelo,\\n    prob_prisao,\\n    predicao\\n  FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`\\n  WHERE _status_inferencia = 'ok'\\n    AND prob_prisao IS NOT NULL\\n    AND versao_modelo IS NOT NULL\\n  QUALIFY ROW_NUMBER() OVER (\\n    PARTITION BY unique_key, versao_modelo ORDER BY _inferido_em, _processado_em) = 1\\n),\\n\\npares AS (\\n  SELECT\\n    p.data_ocorrencia,\\n    p.versao_modelo,\\n    p.prob_prisao,\\n    p.predicao,\\n    s.houve_prisao                       -- nulo quando o batch ainda nao trouxe o desfecho\\n  FROM previsoes p\\n  LEFT JOIN `pdm-crimes-chicago.crimes_chicago.tb_crimes_silver` s\\n    ON s.unique_key = p.id\\n),\\n\\nmarcados AS (\\n  SELECT\\n    *,\\n    houve_prisao IS NOT NULL                     AS tem_desfecho,\\n    IF(houve_prisao IS NULL, NULL, CAST(houve_prisao AS INT64)) AS y_real\\n  FROM pares\\n),\\n\\npor_dia AS (\\n  SELECT 'dia' AS nivel, versao_modelo, data_ocorrencia,\\n    COUNT(*) AS n_previsoes,\\n    COUNTIF(tem_desfecho) AS n_com_desfecho,\\n    COUNTIF(tem_desfecho AND y_real = 1)                 AS prisoes_reais,\\n    COUNTIF(tem_desfecho AND predicao)                 AS previstos_prisao,\\n    COUNTIF(tem_desfecho AND predicao AND y_real = 1)    AS vp,\\n    COUNTIF(tem_desfecho AND predicao AND y_real = 0)    AS fp,\\n    COUNTIF(tem_desfecho AND NOT predicao AND y_real = 1) AS fn,\\n    COUNTIF(tem_desfecho AND NOT predicao AND y_real = 0) AS vn,\\n    AVG(IF(tem_desfecho, prob_prisao, NULL))           AS prob_media,\\n    AVG(IF(tem_desfecho, POW(prob_prisao - y_real, 2), NULL)) AS brier\\n  FROM marcados\\n  GROUP BY versao_modelo, data_ocorrencia\\n),\\n\\ntotal AS (\\n  SELECT 'total' AS nivel, versao_modelo, CAST(NULL AS DATE) AS data_ocorrencia,\\n    COUNT(*),\\n    COUNTIF(tem_desfecho),\\n    COUNTIF(tem_desfecho AND y_real = 1),\\n    COUNTIF(tem_desfecho AND predicao),\\n    COUNTIF(tem_desfecho AND predicao AND y_real = 1),\\n    COUNTIF(tem_desfecho AND predicao AND y_real = 0),\\n    COUNTIF(tem_desfecho AND NOT predicao AND y_real = 1),\\n    COUNTIF(tem_desfecho AND NOT predicao AND y_real = 0),\\n    AVG(IF(tem_desfecho, prob_prisao, NULL)),\\n    AVG(IF(tem_desfecho, POW(prob_prisao - y_real, 2), NULL))\\n  FROM marcados\\n  GROUP BY versao_modelo\\n),\\n\\njuntos AS (\\n  SELECT * FROM por_dia\\n  UNION ALL\\n  SELECT * FROM total\\n)\\n\\nSELECT\\n  nivel,\\n  versao_modelo,\\n  data_ocorrencia,\\n  n_previsoes,\\n  n_com_desfecho,\\n  prisoes_reais,\\n  previstos_prisao,\\n  vp, fp, fn, vn,\\n  ROUND(SAFE_DIVIDE(vp + vn, n_com_desfecho), 4) AS acuracia,\\n  ROUND(SAFE_DIVIDE(vp, vp + fp), 4)             AS precisao,\\n  ROUND(SAFE_DIVIDE(vp, vp + fn), 4)             AS recall,\\n  ROUND(brier, 4)                                AS brier,\\n  ROUND(prob_media, 4)                           AS prob_media,\\n  ROUND(SAFE_DIVIDE(prisoes_reais, n_com_desfecho), 4) AS taxa_real,\\n  CURRENT_TIMESTAMP()                            AS calculado_em\\nFROM juntos\", useLegacySql: false, location: 'US', timeoutMs: 120000 }) }}"
+      },
+      "name": "Recalcula gold_monitoramento",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        0
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 180000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: \"-- Trabalho Final: validacao final do W1, depois do MERGE e do recalculo da gold.\\n--   __INICIO__ = Config.inicio do n8n (UTC, 'AAAA-MM-DD HH:MM:SS'): so conta a bronze desta execucao.\\n--   silver_alcancou_bronze = o maior updated_on carregado nesta execucao ja esta na silver.\\nSELECT\\n  FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S', s.max_updated)              AS silver_max_updated,\\n  FORMAT_TIMESTAMP('%Y-%m-%d %H:%M:%S', b.max_updated)              AS bronze_max_updated_execucao,\\n  CAST(s.ultimo_crime AS STRING)                                    AS silver_ultimo_crime,\\n  s.linhas                                                          AS silver_linhas,\\n  g.previsoes                                                       AS gold_previsoes,\\n  g.com_desfecho                                                    AS gold_com_desfecho,\\n  g.precisao                                                        AS gold_precisao,\\n  g.brier                                                           AS gold_brier,\\n  (b.max_updated IS NOT NULL AND s.max_updated >= b.max_updated)    AS silver_alcancou_bronze\\nFROM (\\n  SELECT MAX(updated_on) AS max_updated, MAX(data_ocorrencia) AS ultimo_crime, COUNT(*) AS linhas\\n  FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_silver`\\n) s\\nCROSS JOIN (\\n  SELECT MAX(SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%E*S', updated_on)) AS max_updated\\n  FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_bronze_api`\\n  WHERE DATE(_ingested_at) >= DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY)\\n    AND _ingested_at >= TIMESTAMP('__INICIO__')\\n) b\\nCROSS JOIN (\\n  SELECT SUM(n_previsoes) AS previsoes, SUM(n_com_desfecho) AS com_desfecho,\\n         MAX(precisao) AS precisao, MAX(brier) AS brier\\n  FROM `pdm-crimes-chicago.crimes_chicago.gold_monitoramento_modelo`\\n  WHERE nivel = 'total'\\n) g\".replaceAll('__INICIO__', $('Config').item.json.inicio), useLegacySql: false, location: 'US', timeoutMs: 60000 }) }}"
+      },
+      "name": "Valida",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        0
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Junta os numeros das etapas e confere se a silver alcancou a bronze desta execucao.\nconst merge = $('MERGE bronze → silver').first().json;\nconst gold  = $('Recalcula gold_monitoramento').first().json;\nconst carga = $('Avalia carga').last().json;\nconst f = $json.rows?.[0]?.f ?? [];\nconst v = i => f[i]?.v ?? null;\nconst d = {\n  linhas_bronze: carga.linhas_bronze, minutos_esperando: carga.tentativa,\n  merge_linhas_afetadas: Number(merge.numDmlAffectedRows ?? 0),\n  silver_max_updated: v(0), bronze_max_updated_execucao: v(1), silver_ultimo_crime: v(2),\n  silver_linhas: Number(v(3)), gold_previsoes: Number(v(4)), gold_com_desfecho: Number(v(5)),\n  gold_precisao: v(6), gold_brier: v(7),\n};\nconst problemas = [];\nif (merge.jobComplete === false) problemas.push('MERGE nao terminou dentro do tempo limite');\nif (gold.jobComplete === false)  problemas.push('gold_monitoramento nao terminou dentro do tempo limite');\nif (v(8) !== 'true')             problemas.push('silver nao alcancou o updated_on da bronze desta execucao');\nconst ok = problemas.length === 0;\nconst mensagem = ok\n  ? `✅ <b>W1 batch diário OK</b>\\n` +\n    `• bronze: ${d.linhas_bronze} linhas novas\\n` +\n    `• silver: ${d.merge_linhas_afetadas} linhas inseridas/atualizadas, crimes até ${d.silver_ultimo_crime}\\n` +\n    `• monitoramento: ${d.gold_com_desfecho} previsões com desfecho, precisão ${d.gold_precisao}, Brier ${d.gold_brier}`\n  : `🚨 <b>W1 batch diário com problema</b>\\n• ` + problemas.join('\\n• ');\nreturn [{ json: { status: ok ? 'ok' : 'falha', etapa: ok ? 'concluido' : 'validacao',\n                  linhas_afetadas: d.merge_linhas_afetadas, detalhe: JSON.stringify(d), mensagem } }];"
+      },
+      "name": "Monta registro OK",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Qualquer etapa que falhou chega aqui (saida de erro dos nos HTTP ou 'sem_carga').\nconst etapa = $json.etapa_falha || $prevNode.name;\nconst e = $json.error ?? {};\nconst erro = $json.erro || e.description || e.message || JSON.stringify(e).slice(0, 500);\nconst esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn [{ json: {\n  status: 'falha', etapa, linhas_afetadas: null,\n  detalhe: JSON.stringify({ erro }),\n  mensagem: `🚨 <b>W1 batch diário falhou</b>\\n• etapa: ${esc(etapa)}\\n• erro: ${esc(erro).slice(0, 300)}`,\n} }];"
+      },
+      "name": "Monta registro FALHA",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {
+          "timeout": 180000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ query: \"INSERT INTO `pdm-crimes-chicago.crimes_chicago.ops_execucoes` (workflow, execucao_id, inicio, fim, status, etapa, linhas_afetadas, detalhe) VALUES ('W1', @execucao_id, TIMESTAMP(@inicio), CURRENT_TIMESTAMP(), @status, @etapa, NULLIF(@linhas_afetadas, -1), @detalhe)\", useLegacySql: false, location: 'US', parameterMode: 'NAMED', queryParameters: [{ name: 'execucao_id', parameterType: { type: 'STRING' }, parameterValue: { value: String($execution.id) } },{ name: 'inicio', parameterType: { type: 'STRING' }, parameterValue: { value: $('Config').item.json.inicio } },{ name: 'status', parameterType: { type: 'STRING' }, parameterValue: { value: $json.status } },{ name: 'etapa', parameterType: { type: 'STRING' }, parameterValue: { value: $json.etapa } },{ name: 'linhas_afetadas', parameterType: { type: 'INT64' }, parameterValue: { value: String($json.linhas_afetadas ?? -1) } },{ name: 'detalhe', parameterType: { type: 'STRING' }, parameterValue: { value: $json.detalhe } }] }) }}"
+      },
+      "name": "Grava ops_execucoes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        100
+      ],
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Config').item.json.chat_id }}",
+        "text": "={{ $('Monta registro OK').isExecuted ? $('Monta registro OK').item.json.mensagem : $('Monta registro FALHA').item.json.mensagem }}",
+        "additionalFields": {
+          "parse_mode": "HTML",
+          "appendAttribution": false
+        }
+      },
+      "name": "Avisa no Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "cOefTFIfIIIirdUe",
+          "name": "Telegram account"
+        }
+      },
+      "webhookId": "31036cbb-1f8a-4684-952a-e6fda9f76bbf"
+    }
+  ],
+  "connections": {
+    "Executar agora": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Todo dia 08:00 Chicago": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Dispara ingestão",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispara ingestão": {
+      "main": [
+        [
+          {
+            "node": "Aguarda 1 min",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Monta registro FALHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aguarda 1 min": {
+      "main": [
+        [
+          {
+            "node": "Carga na bronze?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Carga na bronze?": {
+      "main": [
+        [
+          {
+            "node": "Avalia carga",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Monta registro FALHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Avalia carga": {
+      "main": [
+        [
+          {
+            "node": "Rota",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rota": {
+      "main": [
+        [
+          {
+            "node": "MERGE bronze → silver",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aguarda 1 min",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Monta registro FALHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "MERGE bronze → silver": {
+      "main": [
+        [
+          {
+            "node": "Recalcula gold_monitoramento",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Monta registro FALHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recalcula gold_monitoramento": {
+      "main": [
+        [
+          {
+            "node": "Valida",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Monta registro FALHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valida": {
+      "main": [
+        [
+          {
+            "node": "Monta registro OK",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Monta registro FALHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monta registro OK": {
+      "main": [
+        [
+          {
+            "node": "Grava ops_execucoes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monta registro FALHA": {
+      "main": [
+        [
+          {
+            "node": "Grava ops_execucoes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Grava ops_execucoes": {
+      "main": [
+        [
+          {
+            "node": "Avisa no Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Chicago",
+    "saveManualExecutions": true,
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "tags": []
+}

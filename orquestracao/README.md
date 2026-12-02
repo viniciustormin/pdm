@@ -9,7 +9,7 @@ Bot: [@pdm_crimes_chicago_bot](https://t.me/pdm_crimes_chicago_bot). Responsáve
 | Comando | O que faz | Fonte |
 |---|---|---|
 | `/prever TIPO LOCAL DISTRITO` | Probabilidade de prisão para um crime hipotético agora (horário de Chicago, `eh_domestico=false`). Use `_` no lugar de espaço: `/prever MOTOR_VEHICLE_THEFT PARKING_LOT 12` | `POST /predict` da `api-prisao` |
-| `/risco DISTRITO` | Ocorrências, probabilidade média, alto risco (prob ≥ 0,5) e 3 tipos mais frequentes nas últimas 24 h do streaming | BigQuery `tb_crimes_stream` (janela por `_processado_em`, pois o stream é replay de outubro) |
+| `/risco DISTRITO` | Ocorrências, probabilidade média, alto risco (prob ≥ 0,5) e 3 tipos mais frequentes nas últimas 24 h do streaming | BigQuery `gold_risco_tempo_real` (view do Samuel, distrito × hora × tipo nas últimas 24 h do streaming; consulta em `sql/26_bot_risco_distrito.sql`) |
 | `/status` | API no ar, job Dataflow ativo, frescor do streaming, falhas da API na última hora, última carga batch | `GET /health`, API do Dataflow, BigQuery |
 | `/start`, `/ajuda` | Lista de comandos | — |
 
@@ -31,4 +31,9 @@ A API não tem instância mínima (cold start ≈ 22 s). Rode `api/deploy.sh --a
 
 ### Evidências
 
-`docs/evidencias/w4_*.jpg`: chat com `/ajuda`, `/prever` (baixo e alto risco), `/risco`, `/status`, tratamento de distrito inválido, e o workflow no n8n.
+`docs/evidencias/w4_*.jpg`: chat com `/ajuda`, `/prever` (baixo e alto risco), `/risco`, `/status`, tratamento de distrito inválido, alertas do W2/W3 chegando no mesmo chat, `/risco` lendo a gold (inclusive distrito sem dados) e o workflow no n8n.
+
+### Cuidado com NULL no nó do BigQuery
+
+Com a consulta do `/risco` devolvendo NULL (distrito sem ocorrências, ex.: 13), a execução no n8n ficou presa em "Running" e o bot não respondeu. Com `IFNULL` em todas as colunas da saída, respondeu na hora. Vale para qualquer consulta usada em nó do BigQuery no n8n: não devolver NULL.
+

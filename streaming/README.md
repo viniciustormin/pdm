@@ -58,14 +58,15 @@ gcloud dataflow jobs drain <JOB_ID> --region us-central1
 O pipeline não só repassa dados: cada evento limpo é classificado pela API do Cloud Run antes de ser gravado.
 
 ```
-Limpar ─► Lotes (BatchElements, até 100) ─► ChamarAPI ─► tb_crimes_stream (evento + prob_prisao)
+Limpar ─► Lotes (50–100 eventos ou 2 s) ─► ChamarAPI ─► tb_crimes_stream (evento + prob_prisao)
 ```
 
 - **Em lote:** uma chamada a `POST /predict/batch` para até 100 eventos, em vez de uma por evento. Rede e TLS são pagos uma vez por lote.
+  O `BatchElements` usa `max_batch_duration_secs` (versão com estado): junta eventos de bundles diferentes e fecha o lote com 50 eventos ou após 2 s, o que vier antes. Sem isso, no streaming cada bundle chega com 1 a 4 eventos e o lote vira quase uma chamada por evento (medido no Dataflow: média 1, máximo 4). Ajustável por `--lote_minimo`, `--tamanho_lote` e `--espera_lote`.
 - **Uma conexão por worker:** a `requests.Session` é criada no `setup()` do DoFn e reaproveitada.
 - **Retry com backoff exponencial** (3 tentativas) só para o que pode passar sozinho: rede, timeout, 429 e 5xx. Um 4xx não é repetido.
 - **422 no lote:** um item inválido derruba o lote inteiro na validação da API. Nesse caso o passo cai para chamadas individuais, e só o item ruim fica sem predição.
-- **Nada se perde:** se a API não responder, o evento é gravado mesmo assim, com `prob_prisao` nulo, `_status_inferencia = 'falha_api'` e o motivo em `_motivo_inferencia`. O `sql/14_inferencia_monitoramento.sql` lista essas falhas, e o W3 do n8n alerta.
+- **Nada se perde:** se a API não responder, o evento é gravado mesmo assim, com `prob_prisao` nulo, `_status_inferencia = 'falha_api'` e o motivo em `_motivo_inferencia`. O `sql/14_inferencia_monitoramento.sql` lista essas falhas, o W3 do n8n alerta e o reprocessamento (abaixo) reclassifica depois.
 - **Sem training-serving skew:** o payload trata local vazio e "doméstico" nulo do mesmo jeito que a `gold_treino_prisao` (`NAO_INFORMADO` e `false`).
 - **Métricas do Beam** no painel do Dataflow: `lotes_enviados`, `eventos_inferidos`, `eventos_falha_api`, `tamanho_lote` e `latencia_lote_ms`.
 
@@ -83,6 +84,29 @@ gcloud run jobs execute gerador-replay --region us-central1 --wait  # padrão: c
 gcloud run jobs execute gerador-replay --region us-central1 \
   --update-env-vars CORTE=2026-11-01,DURACAO=120                    # parâmetros só desta execução
 ```
+
+### Reprocessar eventos sem predição
+
+`sql/14_reprocessar_falhas.sql` tem duas consultas: **14R.1** monta o corpo pronto para `POST /predict/batch` com os eventos `falha_api` (até 500), e **14R.2** grava a resposta da API (`@resposta`, o JSON inteiro) de volta na tabela, marcando `_status_inferencia = 'ok'` e `_motivo_inferencia = 'reprocessado; antes: ...'`. O n8n faz BigQuery → HTTP Request → BigQuery com elas. Para rodar à mão:
+
+```bash
+cd streaming && python reprocessar_falhas.py     # repete em lotes de 500 até zerar
+```
+
+Só pega linhas com mais de 90 min, porque o Dataflow grava por streaming insert e linhas no buffer de streaming não aceitam `UPDATE`.
+
+### Template do Dataflow (o n8n sobe o job)
+
+```bash
+cd streaming && bash template/criar_template.sh   # grava gs://crimes-chicago-pdm-2026/dataflow/templates/crimes-streaming
+bash template/run_template.sh                      # sobe um job a partir do template
+```
+
+O n8n sobe o mesmo job com um HTTP Request (credencial Google Service Account da `sa-n8n`):
+`POST https://dataflow.googleapis.com/v1b3/projects/pdm-crimes-chicago/locations/us-central1/templates:launch?gcsPath=gs://crimes-chicago-pdm-2026/dataflow/templates/crimes-streaming`
+com o corpo de `template/n8n_launch_body.json`. Para parar: `POST .../jobs/{id}` com `{"requestedState": "JOB_STATE_DRAINED"}`. O `criar_template.sh` dá à `sa-n8n` o papel Dataflow Developer e permissão de agir como `sa-dataflow`.
+
+É template clássico, não Flex: as imagens base do launcher Flex (`python311`/`python312-template-launcher-base`) não descompactavam no Cloud Build (`invalid tar header`), e o clássico não precisa de imagem Docker. A diferença é que os parâmetros (URL da API, tamanho do lote) ficam gravados no template; para mudar, gere de novo.
 
 ## Resultado do teste (21/10)
 7.603 eventos reais em ~12 min. Batch e stream tiveram data/hora idêntica em 100% das ocorrências em comum, e a latência mediana foi de 158 ms. Detalhes em `docs/evidencias/conferencia_streaming.txt` e no grafo do job em `docs/evidencias/dataflow_grafo_job.jpg`.

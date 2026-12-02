@@ -2,7 +2,7 @@
 
     ReadFromPubSub (assinatura crimes-eventos-dataflow)
       -> LimparEvento (DoFn com duas saidas: ok / erro)
-          ok   -> BatchElements (lotes de ate 100)
+          ok   -> BatchElements (lotes de 50-100 eventos ou 2 s, o que vier antes)
                -> ChamarAPI: POST /predict/batch no Cloud Run, anexa prob_prisao ao evento
                -> tb_crimes_stream   (evento + predicao; se a API falhar, grava com
                                       _status_inferencia='falha_api' e nada se perde)
@@ -18,7 +18,8 @@ import logging
 import apache_beam as beam
 from apache_beam import window
 from apache_beam.metrics import Metrics
-from apache_beam.options.pipeline_options import PipelineOptions, StandardOptions
+from apache_beam.options.pipeline_options import (GoogleCloudOptions, PipelineOptions,
+                                                       StandardOptions)
 
 from inferencia import STATUS_OK, ClienteAPI, inferir_lote
 from transforms import EventoInvalido, limpar_evento, linha_de_erro
@@ -119,7 +120,12 @@ def montar(p, args):
 
     (
         resultado.ok
-        | "Lotes" >> beam.BatchElements(min_batch_size=1, max_batch_size=args.tamanho_lote)
+        # max_batch_duration_secs liga o BatchElements com estado: junta eventos de bundles
+        # diferentes. Sem isso, no streaming cada bundle tem 1-4 eventos e o "lote" vira
+        # quase uma chamada por evento (medido no Dataflow: media 1, maximo 4).
+        | "Lotes" >> beam.BatchElements(min_batch_size=args.lote_minimo,
+                                        max_batch_size=args.tamanho_lote,
+                                        max_batch_duration_secs=args.espera_lote)
         | "ChamarAPI" >> beam.ParDo(ChamarAPI(args.api_url, args.timeout_api, args.tentativas_api))
         | "GravarStream" >> gravar(args.tabela_stream)
     )
@@ -144,15 +150,23 @@ def main(argv=None):
     parser.add_argument("--tabela_agg", default=f"{PROJETO}:{DATASET}.tb_crimes_stream_agg_1min")
     parser.add_argument("--tabela_dim", default=f"{PROJETO}.{DATASET}.dim_beat_distrito")
     parser.add_argument("--api_url", default=API_URL, help="URL base da API de predicao")
-    parser.add_argument("--tamanho_lote", type=int, default=100, help="eventos por chamada")
+    parser.add_argument("--tamanho_lote", type=int, default=100, help="eventos por chamada (max)")
+    parser.add_argument("--lote_minimo", type=int, default=50,
+                        help="segura ate juntar isso de eventos...")
+    parser.add_argument("--espera_lote", type=float, default=2.0,
+                        help="...ou ate passar esse tempo (s) desde o 1o evento do lote")
     parser.add_argument("--timeout_api", type=float, default=10.0, help="segundos por chamada")
     parser.add_argument("--tentativas_api", type=int, default=3)
     args, beam_args = parser.parse_known_args(argv)
 
     opcoes = PipelineOptions(beam_args, save_main_session=True)
     opcoes.view_as(StandardOptions).streaming = True
-    with beam.Pipeline(options=opcoes) as p:
-        montar(p, args)
+    p = beam.Pipeline(options=opcoes)
+    montar(p, args)
+    resultado = p.run()
+    # Ao gerar o template (--template_location) nada roda: so grava o grafo no GCS.
+    if not opcoes.view_as(GoogleCloudOptions).template_location:
+        resultado.wait_until_finish()
 
 
 if __name__ == "__main__":

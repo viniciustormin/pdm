@@ -1,0 +1,11 @@
+{
+  "_comentario": "n8n: HTTP Request POST https://dataflow.googleapis.com/v1b3/projects/pdm-crimes-chicago/locations/us-central1/templates:launch?gcsPath=gs://crimes-chicago-pdm-2026/dataflow/templates/crimes-streaming  (credencial Google Service Account sa-n8n, escopo cloud-platform). Remover este campo no node.",
+  "jobName": "crimes-streaming-n8n-{{ $now.toFormat('yyyyMMdd-HHmm') }}",
+  "environment": {
+    "serviceAccountEmail": "sa-dataflow@pdm-crimes-chicago.iam.gserviceaccount.com",
+    "maxWorkers": 1,
+    "machineType": "n1-standard-1",
+    "tempLocation": "gs://crimes-chicago-pdm-2026/dataflow/temp",
+    "enableStreamingEngine": true
+  }
+}

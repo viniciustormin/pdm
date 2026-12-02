@@ -24,3 +24,30 @@ ramo Janela1min -> Contar -> agregado; GravarErros = dead-letter).
 
 Observacao: 1a execucao do Job falhou (entrypoint.sh com modo 600 no build, usuario nao-root sem
 leitura). Corrigido no Dockerfile com chmod explicito; 2a execucao OK.
+
+=====================================================================================
+Complemento - 2026-12-01 ~03:30-03:55 UTC
+
+4) Lotes de verdade no streaming (correcao)
+   Os contadores do Beam mostraram que o BatchElements, no streaming, agrupava so dentro
+   de cada bundle: tamanho_lote media 1, maximo 4 (3.921 chamadas para ~5.400 eventos).
+   Correcao: BatchElements(min 50, max 100, max_batch_duration_secs=2) -> versao com
+   estado, que junta eventos de bundles diferentes.
+                              antes            depois
+   chamadas a API             3.921            56   (para 3.844 eventos)
+   tamanho_lote (med/max)     1 / 4            68 / 100
+   % do tempo em ChamarAPI    84%              6%
+   p50 latencia por chamada   ~110 ms          ~32 ms
+   p50 publicacao->predicao   ~0,8 s           ~1,6 s  (custo do buffer de ate 2 s)
+   Print: dataflow_contadores_inferencia.jpg
+
+5) Job subido pelo template classico (gs://crimes-chicago-pdm-2026/dataflow/templates/crimes-streaming)
+   crimes-streaming-20261201-0343, 3 min de gerador:
+   eventos=5520  com_predicao=5520  falha_api=0  alto_risco=372  prob_media=0.132
+
+6) Reprocessamento de falhas (sql/14_reprocessar_falhas.sql + streaming/reprocessar_falhas.py)
+   3 linhas falsas com _status_inferencia='falha_api' (TESTE-REPROC-1..3) -> 1 lote, 3 atualizadas:
+   TESTE-REPROC-1 NARCOTICS ok prob 0.894 predicao true  "reprocessado; antes: teste: API fora"
+   TESTE-REPROC-2 THEFT     ok prob 0.007 predicao false
+   TESTE-REPROC-3 BATTERY   ok prob 0.022 predicao false
+   Linhas de teste apagadas depois.

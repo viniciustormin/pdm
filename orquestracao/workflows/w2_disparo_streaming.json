@@ -1,0 +1,433 @@
+{
+  "name": "W2",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        0
+      ],
+      "id": "4d66c2d6-a975-4d14-9a73-d027e2e75fe8",
+      "name": "Botão da Demo"
+    },
+    {
+      "parameters": {
+        "url": "https://dataflow.googleapis.com/v1b3/projects/pdm-crimes-chicago/locations/us-central1/jobs?filter=ACTIVE",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        288,
+        0
+      ],
+      "id": "9af33840-6ee2-4575-9588-3aee5e203378",
+      "name": "DataFlow ativo?",
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "a1ade24a-bb57-44fd-9ff6-22a3b55d9f74",
+              "leftValue": "={{ ($json.jobs || []).some(j => j.name.startsWith('crimes-streaming')) }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        464,
+        0
+      ],
+      "id": "aee75344-47c7-4479-a7d7-7d1c9ca6651a",
+      "name": "Há job crimes-streaming?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"query\": \"SELECT COUNT(*) AS total, COUNTIF(_status_inferencia = 'ok') AS com_predicao, COUNTIF(_status_inferencia = 'falha_api') AS falhas FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`\",\n  \"useLegacySql\": false\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        704,
+        -96
+      ],
+      "id": "649335fb-7031-43b9-850c-674fddf7d81a",
+      "name": "Contagem antes",
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6d55bd7a-270a-4f85-9e57-65e66e344b3f",
+              "name": "chat_id",
+              "value": "6448798256",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        96,
+        0
+      ],
+      "id": "8ecbc056-e383-4d25-bc81-c5ef3873183a",
+      "name": "Config"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Config').item.json.chat_id }}",
+        "text": "={{ $json.mensagem }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1776,
+        0
+      ],
+      "id": "b0474ab5-ee66-45e0-a878-cbb790cf0e70",
+      "name": "Avisa no Telegram",
+      "webhookId": "c1eaa521-8857-4f27-bb9b-8d77e73f9e84",
+      "credentials": {
+        "telegramApi": {
+          "id": "cOefTFIfIIIirdUe",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f88acce2-13b0-4d7d-8cce-8fcc3a6b7873",
+              "name": "mensagem",
+              "value": "⚠️ Dataflow desligado: ligue o job antes da demo",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1120,
+        160
+      ],
+      "id": "79e8bc42-afed-4da7-9fd9-212c12196891",
+      "name": "Dataflow desligado"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://run.googleapis.com/v2/projects/pdm-crimes-chicago/locations/us-central1/jobs/gerador-replay:run",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"overrides\": {\n    \"containerOverrides\": [\n      { \"env\": [ { \"name\": \"DURACAO\", \"value\": \"90\" } ] }\n    ]\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        928,
+        -96
+      ],
+      "id": "f74feeee-815f-4bfc-a242-b0b84036f668",
+      "name": "Dispara gerador",
+      "credentials": {
+        "googleApi": {
+          "id": "6W29RvA0obYY7QXw",
+          "name": "Google Service Account account 2"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "amount": 150
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        -192
+      ],
+      "id": "e13f7737-1fb1-4d94-8330-46ee9fe56df6",
+      "name": "Aguarda eventos",
+      "webhookId": "5c283a59-bc02-4800-99c6-0fc33a3598b8"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://bigquery.googleapis.com/bigquery/v2/projects/pdm-crimes-chicago/queries",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\n  \"query\": \"SELECT COUNT(*) AS total, COUNTIF(_status_inferencia = 'ok') AS com_predicao, COUNTIF(_status_inferencia = 'falha_api') AS falhas FROM `pdm-crimes-chicago.crimes_chicago.tb_crimes_stream`\",\n  \"useLegacySql\": false\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1344,
+        -112
+      ],
+      "id": "396c1991-d880-4801-8836-83ec7f4e326a",
+      "name": "Contagem depois",
+      "credentials": {
+        "googleApi": {
+          "id": "KbEZH9MSua9ECfqp",
+          "name": "Google Service Account account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b504c5d2-169c-4a83-a90e-a7b0b2718970",
+              "name": "mensagem",
+              "value": "=✅ Demo concluída: {{ Number($('Contagem depois').item.json.rows[0].f[1].v ?? 0) - Number($('Contagem antes').item.json.rows[0].f[1].v ?? 0) }} eventos novos com predição · {{ $('Contagem depois').item.json.rows[0].f[2].v ?? 0 }} falhas da API · total {{ $('Contagem depois').item.json.rows[0].f[0].v ?? 0 }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1568,
+        -112
+      ],
+      "id": "97827839-a6e2-48a0-9022-f565cc398b06",
+      "name": "Resumo"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c491e182-caaa-4b83-af2c-ba65d334de35",
+              "name": "mensagem",
+              "value": "❌ Falha ao disparar o gerador",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        1120,
+        0
+      ],
+      "id": "a50fd069-4d83-4aeb-b976-a9abf10e5a26",
+      "name": "Falha no disparo"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Botão da Demo": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DataFlow ativo?": {
+      "main": [
+        [
+          {
+            "node": "Há job crimes-streaming?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Há job crimes-streaming?": {
+      "main": [
+        [
+          {
+            "node": "Contagem antes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Dataflow desligado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "DataFlow ativo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contagem antes": {
+      "main": [
+        [
+          {
+            "node": "Dispara gerador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dataflow desligado": {
+      "main": [
+        [
+          {
+            "node": "Avisa no Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dispara gerador": {
+      "main": [
+        [
+          {
+            "node": "Aguarda eventos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Falha no disparo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aguarda eventos": {
+      "main": [
+        [
+          {
+            "node": "Contagem depois",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Contagem depois": {
+      "main": [
+        [
+          {
+            "node": "Resumo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumo": {
+      "main": [
+        [
+          {
+            "node": "Avisa no Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Falha no disparo": {
+      "main": [
+        [
+          {
+            "node": "Avisa no Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "637d7a7a-4d6c-4e4a-8f72-177d08070311",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0851f39a9a531c4e9ac6fabc3fcfaeb927a1753f9321203c7188050842e15b2f"
+  },
+  "nodeGroups": [],
+  "id": "WlD72owZfKP3CxJJ",
+  "tags": []
+}
